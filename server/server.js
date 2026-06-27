@@ -20,6 +20,7 @@ import rateLimit from "express-rate-limit";
 import { HttpsProxyAgent } from "https-proxy-agent";
 
 const app = express();
+app.set("trust proxy", true);
 const PORT = process.env.PORT || 8000;
 
 // ===== Конфигурация =====
@@ -116,24 +117,20 @@ async function sendToTelegram(text, leadData = null) {
     if (process.env.HTTPS_PROXY) {
       const proxyUrl = process.env.HTTPS_PROXY.trim();
 
-      // Валидация URL
-      if (
-        !proxyUrl.startsWith("http://") &&
-        !proxyUrl.startsWith("socks5://") &&
-        !proxyUrl.startsWith("https://")
-      ) {
-        console.error(
-          `❌ Invalid HTTPS_PROXY format: "${proxyUrl}". Must start with http:// or socks5://`,
-        );
-        console.error(`💡 Пример: HTTPS_PROXY=http://127.0.0.1:1080`);
-      } else {
-        try {
-          const agent = new HttpsProxyAgent(proxyUrl);
-          axiosConfig.httpsAgent = agent;
-          axiosConfig.proxy = false;
-          console.log(`🌐 Using proxy: ${proxyUrl}`);
-        } catch (err) {
-          console.error(`❌ Failed to create proxy agent: ${err.message}`);
+      if (process.env.HTTPS_PROXY) {
+        const proxyUrl = process.env.HTTPS_PROXY.trim();
+        if (
+          proxyUrl.startsWith("http://") ||
+          proxyUrl.startsWith("socks5://")
+        ) {
+          try {
+            const agent = new HttpsProxyAgent(proxyUrl);
+            axiosConfig.httpsAgent = agent;
+            axiosConfig.proxy = false;
+            console.log(`🌐 Using proxy: ${proxyUrl}`);
+          } catch (err) {
+            console.error(`❌ Proxy agent error: ${err.message}`);
+          }
         }
       }
     }
@@ -148,10 +145,10 @@ async function sendToTelegram(text, leadData = null) {
       axiosConfig,
     );
 
-    return res.status === 200;
+    return { success: res.status === 200 };
   } catch (err) {
-    console.error("❌ Telegram error:", err.response?.data || err.message);
-    return false;
+    console.error("❌ Telegram error:", err.code || err.message);
+    return { success: false, error: err.message }; // ← ВАЖНО: возвращаем объект!
   }
 }
 
@@ -278,7 +275,6 @@ app.post("/api/lead", async (req, res) => {
     }
 
     const { name, contact, type, message = "", lang = "ru" } = req.body;
-
     const typeLabel =
       {
         business: "🤖 AI-агент для бизнеса",
@@ -296,22 +292,32 @@ app.post("/api/lead", async (req, res) => {
       `🕐 <b>Время:</b> ${new Date().toLocaleString("ru-RU")}`,
     ].join("\n");
 
-    const success = await sendToTelegram(text);
+    const leadData = {
+      name,
+      contact,
+      type,
+      message,
+      lang,
+      timestamp: new Date().toISOString(),
+    };
 
-    if (!success && CONFIG.telegram.token) {
-      return res.status(500).json({ error: "Failed to send to Telegram" });
-    }
+    const telegramResult = await sendToTelegram(text, leadData);
 
+    // ВСЕГДА возвращаем 200 OK
     res.json({
       status: "ok",
-      stub: !CONFIG.telegram.token,
+      telegram: telegramResult.success,
+      telegramStub: telegramResult.stub || false,
+      savedLocally: true,
+      message: telegramResult.success
+        ? "Заявка отправлена в Telegram"
+        : "Заявка сохранена локально (Telegram временно недоступен)",
     });
   } catch (err) {
     console.error("❌ /api/lead error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
-
 /**
  * POST /api/chat
  * Проксирование чата к AI-провайдеру
