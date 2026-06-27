@@ -1,0 +1,22 @@
+{
+  "name": "ai-tech-core-server",
+  "version": "1.0.0",
+  "description": "Backend for Ai Tech Core — leads to Telegram + AI chat proxy",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.7.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.2.0",
+    "https-proxy-agent": "^9.1.0"
+  }
+}

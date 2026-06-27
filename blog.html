@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="blog.meta.title">Блог — Ai Tech Core | Статьи про AI и трейдинг</title>
+  <meta name="description" data-i18n="blog.meta.desc" content="Статьи, кейсы и гайды по разработке AI-агентов и торговых ботов. DeepSeek, GigaChat, Bybit, Binance.">
+  <link rel="stylesheet" href="styles.css">
+  
+  <!-- Structured Data для SEO -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Blog",
+    "name": "Ai Tech Core Blog",
+    "description": "Articles about AI agents and trading bots",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Ai Tech Core"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<header>
+  <div class="container nav">
+    <a href="/" class="logo">
+      <span class="logo-icon">◈</span>
+      <span class="logo-text">Ai Tech Core</span>
+    </a>
+    <ul class="nav-links">
+      <li><a href="/#services" data-i18n="nav.services">Услуги</a></li>
+      <li><a href="/#profits" data-i18n="nav.profits">Профиты</a></li>
+      <li><a href="/#process" data-i18n="nav.process">Процесс</a></li>
+      <li><a href="blog.html" data-i18n="nav.blog">Блог</a></li>
+      <li><a href="/#faq">FAQ</a></li>
+    </ul>
+    <div class="nav-actions">
+      <div class="lang-switcher">
+        <button class="lang-btn active" data-lang="ru">RU</button>
+        <span class="lang-sep">/</span>
+        <button class="lang-btn" data-lang="en">EN</button>
+      </div>
+      <a href="/#contact" class="btn btn-primary" data-i18n="nav.cta">Обсудить проект</a>
+    </div>
+  </div>
+</header>
+
+<section class="blog-hero">
+  <div class="container">
+    <div class="badge" data-i18n="blog.badge">📝 Блог и кейсы</div>
+    <h1 class="holographic" data-i18n="blog.title">Статьи, гайды и реальные кейсы</h1>
+    <p class="hero-sub" data-i18n="blog.subtitle">Делимся опытом разработки AI-агентов и торговых ботов. Технические детали, метрики, инсайты.</p>
+  </div>
+</section>
+
+<section class="blog-section">
+  <div class="container">
+    <div class="blog-filters">
+      <button class="blog-filter active" data-filter="all" data-i18n="blog.filter.all">Все</button>
+      <button class="blog-filter" data-filter="ai" data-i18n="blog.filter.ai">AI-агенты</button>
+      <button class="blog-filter" data-filter="trading" data-i18n="blog.filter.trading">Трейдинг</button>
+      <button class="blog-filter" data-filter="case" data-i18n="blog.filter.case">Кейсы</button>
+    </div>
+    
+    <div class="blog-grid" id="blogGrid"></div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <a href="/" class="logo">
+      <span class="logo-icon">◈</span>
+      <span class="logo-text">Ai Tech Core</span>
+    </a>
+    <p class="footer-copy">© 2025 Ai Tech Core. <span data-i18n="footer.rights">Все права защищены.</span></p>
+  </div>
+</footer>
+
+<script src="i18n.js"></script>
+<script>
+const blogPosts = {
+  ru: [
+    { slug: 'deepseek-vs-gigachat', category: 'ai', tag: 'AI-агенты', title: 'DeepSeek vs GigaChat: какую модель выбрать для бизнеса в 2025', excerpt: 'Сравниваем две самые доступные в РФ модели по скорости, качеству и цене. Тестируем на реальных задачах клиентского сервиса.', date: '15 марта 2025', readTime: '8 мин' },
+    { slug: 'bybit-bot-184-percent', category: 'trading', tag: 'Трейдинг', title: 'Как наш бот сделал +184% на BTC/USDT за 30 дней', excerpt: 'Разбираем стратегию: Sentiment Analysis + LSTM. Показываем метрики, просадки и ключевые решения риск-менеджмента.', date: '10 марта 2025', readTime: '12 мин' },
+    { slug: 'rag-for-support', category: 'case', tag: 'Кейс', title: 'Кейс: снизили нагрузку на поддержку на 40% с помощью RAG', excerpt: 'E-commerce клиент. Интеграция с 1С и складом. Как настроили базу знаний и избежали галлюцинаций.', date: '5 марта 2025', readTime: '6 мин' },
+    { slug: 'llama3-local', category: 'ai', tag: 'AI-агенты', title: 'Локальная Llama 3: когда стоит поднимать свою модель', excerpt: 'Считаем TCO: облачные API vs свой GPU-сервер. Для каких задач приватность важнее качества.', date: '28 февраля 2025', readTime: '10 мин' },
+    { slug: 'arbitrage-strategy', category: 'trading', tag: 'Трейдинг', title: 'Арбитраж между Bybit и Binance: техническая архитектура', excerpt: 'Как мы построили HFT-систему с задержкой <50ms. WebSocket, очереди сообщений, балансировка.', date: '20 февраля 2025', readTime: '15 мин' },
+    { slug: 'sales-bot-crm', category: 'case', tag: 'Кейс', title: 'AI-ассистент для sales: сокращение цикла сделки в 3 раза', excerpt: 'B2B SaaS компания. Автоматизация подготовки КП и поиска по базе знаний. Интеграция с Bitrix24.', date: '15 февраля 2025', readTime: '7 мин' }
+  ],
+  en: [
+    { slug: 'deepseek-vs-gigachat', category: 'ai', tag: 'AI Agents', title: 'DeepSeek vs GigaChat: which model to choose for business in 2025', excerpt: 'We compare the two most accessible models in terms of speed, quality and price. Testing on real customer service tasks.', date: 'March 15, 2025', readTime: '8 min' },
+    { slug: 'bybit-bot-184-percent', category: 'trading', tag: 'Trading', title: 'How our bot made +184% on BTC/USDT in 30 days', excerpt: 'Breaking down the strategy: Sentiment Analysis + LSTM. Showing metrics, drawdowns and key risk management decisions.', date: 'March 10, 2025', readTime: '12 min' },
+    { slug: 'rag-for-support', category: 'case', tag: 'Case', title: 'Case: reduced support load by 40% with RAG', excerpt: 'E-commerce client. Integration with ERP and warehouse. How we set up the knowledge base and avoided hallucinations.', date: 'March 5, 2025', readTime: '6 min' },
+    { slug: 'llama3-local', category: 'ai', tag: 'AI Agents', title: 'Local Llama 3: when to run your own model', excerpt: 'Calculating TCO: cloud API vs own GPU server. For which tasks privacy matters more than quality.', date: 'February 28, 2025', readTime: '10 min' },
+    { slug: 'arbitrage-strategy', category: 'trading', tag: 'Trading', title: 'Arbitrage between Bybit and Binance: technical architecture', excerpt: 'How we built an HFT system with <50ms latency. WebSocket, message queues, load balancing.', date: 'February 20, 2025', readTime: '15 min' },
+    { slug: 'sales-bot-crm', category: 'case', tag: 'Case', title: 'AI assistant for sales: 3x faster deal cycle', excerpt: 'B2B SaaS company. Automation of proposal preparation and knowledge base search. Bitrix24 integration.', date: 'February 15, 2025', readTime: '7 min' }
+  ]
+};
+
+const categoryColors = {
+  ai: { bg: 'rgba(167, 139, 250, 0.1)', color: '#a78bfa', border: 'rgba(167, 139, 250, 0.3)' },
+  trading: { bg: 'rgba(16, 185, 129, 0.1)', color: '#10b981', border: 'rgba(16, 185, 129, 0.3)' },
+  case: { bg: 'rgba(34, 211, 238, 0.1)', color: '#22d3ee', border: 'rgba(34, 211, 238, 0.3)' }
+};
+
+function renderBlog(filter = 'all') {
+  const grid = document.getElementById('blogGrid');
+  const posts = blogPosts[currentLang].filter(p => filter === 'all' || p.category === filter);
+  
+  grid.innerHTML = posts.map(p => {
+    const c = categoryColors[p.category];
+    return `
+      <a href="blog-post.html?slug=${p.slug}&lang=${currentLang}" class="blog-card">
+        <div class="blog-card-tag" style="background: ${c.bg}; color: ${c.color}; border: 1px solid ${c.border};">${p.tag}</div>
+        <h3 class="blog-card-title">${p.title}</h3>
+        <p class="blog-card-excerpt">${p.excerpt}</p>
+        <div class="blog-card-meta">
+          <span>📅 ${p.date}</span>
+          <span>⏱ ${p.readTime}</span>
+        </div>
+      </a>
+    `;
+  }).join('');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderBlog();
+  
+  document.querySelectorAll('.blog-filter').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.blog-filter').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderBlog(btn.dataset.filter);
+    });
+  });
+});
+</script>
+<script src="script.js"></script>
+</body>
+</html>
