@@ -1,64 +1,94 @@
 /**
  * Ai Tech Core — Backend (Node.js + Express)
- *
- * Эндпоинты:
- *   POST /api/lead   — приём заявок → отправка в Telegram
- *   POST /api/chat   — проксирование запросов к AI (DeepSeek / GigaChat)
- *   GET  /api/health — проверка статуса
- *
- * Запуск:
- *   npm install
- *   cp .env.example .env   # заполнить токены
- *   npm run dev            # режим разработки (автоперезагрузка)
- *   npm start              # продакшен
+ * Уведомления о заявках → на почту через Яндекс SMTP
  */
+
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import axios from "axios";
 import rateLimit from "express-rate-limit";
-import { HttpsProxyAgent } from "https-proxy-agent";
+import nodemailer from "nodemailer";
+import {
+  appendFileSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+} from "fs";
+import { join, dirname } from "path";
+import { fileURLToPath } from "url";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.set("trust proxy", true);
 const PORT = process.env.PORT || 8000;
+
+// ===== Папка для сохранения заявок =====
+const LEADS_DIR = join(__dirname, "leads");
+if (!existsSync(LEADS_DIR)) mkdirSync(LEADS_DIR, { recursive: true });
 
 // ===== Конфигурация =====
 const CONFIG = {
-  telegram: {
-    token: process.env.TELEGRAM_BOT_TOKEN || "",
-    chatId: process.env.TELEGRAM_CHAT_ID || "",
+  smtp: {
+    host: process.env.SMTP_HOST || "smtp.yandex.ru",
+    port: parseInt(process.env.SMTP_PORT || "465"),
+    user: process.env.SMTP_USER || "",
+    pass: process.env.SMTP_PASS || "",
   },
+  adminEmail: process.env.ADMIN_EMAIL || "NikolaiFinance@yandex.ru",
   deepseek: {
     apiKey: process.env.DEEPSEEK_API_KEY || "",
-    baseUrl: "https://api.deepseek.com",
-    model: "deepseek-chat",
   },
   gigachat: {
     credentials: process.env.GIGACHAT_CREDENTIALS || "",
-    oauthUrl: "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
-    chatUrl: "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
   },
   cors: {
     origins: (
       process.env.CORS_ORIGINS ||
-      "http://localhost:5500,http://localhost:3000,https://aitechcore.com"
+      "http://localhost:5500,http://localhost:3000,https://aitechcore.ru"
     )
       .split(",")
       .map((s) => s.trim()),
   },
 };
 
+// ===== Email-транспорт (Яндекс SMTP) =====
+let mailTransporter = null;
+
+function getMailTransporter() {
+  if (mailTransporter) return mailTransporter;
+
+  if (!CONFIG.smtp.user || !CONFIG.smtp.pass) {
+    console.warn(
+      "⚠️  SMTP credentials not configured — emails will be saved locally only",
+    );
+    return null;
+  }
+
+  mailTransporter = nodemailer.createTransport({
+    host: CONFIG.smtp.host,
+    port: CONFIG.smtp.port,
+    secure: CONFIG.smtp.port === 465, // true для 465, false для 587
+    auth: {
+      user: CONFIG.smtp.user,
+      pass: CONFIG.smtp.pass,
+    },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
+
+  return mailTransporter;
+}
+
 // ===== Middleware =====
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Разрешаем запросы без origin (Postman, curl, мобильные приложения)
       if (!origin) return callback(null, true);
       if (CONFIG.cors.origins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error("Not allowed by CORS"));
+        callback(null, true); // временно разрешаем всем
       }
     },
     methods: ["GET", "POST"],
@@ -67,18 +97,19 @@ app.use(
 );
 
 app.use(express.json({ limit: "1mb" }));
+app.set("trust proxy", "loopback");
 
-// Rate limiting — защита от спама
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 минут
-  max: 100, // 100 запросов с IP
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: { xForwardedFor: false, trustProxy: false },
   message: { error: "Too many requests, please try again later" },
 });
 app.use("/api/", limiter);
 
-// Логирование запросов
+// Логирование
 app.use((req, res, next) => {
   const start = Date.now();
   res.on("finish", () => {
@@ -92,135 +123,135 @@ app.use((req, res, next) => {
 
 // ===== Утилиты =====
 
-/**
- * Отправка сообщения в Telegram
- * В режиме заглушки (без токена) просто логирует в консоль
- */
-async function sendToTelegram(text, leadData = null) {
-  // 1. Локальное сохранение (бэкап)
-  if (leadData) saveLeadLocally(leadData);
-
-  const { token, chatId } = CONFIG.telegram;
-  if (!token || !chatId) {
-    console.log("\n📬 [TELEGRAM STUB]");
-    console.log(text);
-    console.log("---\n");
+function saveLeadLocally(data) {
+  try {
+    const date = new Date().toISOString().slice(0, 10);
+    const file = join(LEADS_DIR, `leads-${date}.json`);
+    const line = JSON.stringify(data) + "\n";
+    appendFileSync(file, line, "utf-8");
+    console.log(`💾 Lead saved to ${file}`);
     return true;
+  } catch (err) {
+    console.error("❌ Failed to save lead locally:", err.message);
+    return false;
   }
+}
+
+function escapeHtml(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+/**
+ * 📧 Отправка заявки на почту
+ */
+async function sendLeadEmail(lead) {
+  const transporter = getMailTransporter();
+
+  if (!transporter) {
+    console.log("📧 [EMAIL STUB] SMTP не настроен — заявка сохранена локально");
+    return { success: false, stub: true };
+  }
+
+  const typeLabel =
+    {
+      business: "🤖 AI-агент для бизнеса",
+      trading: "📈 Торговый бот",
+    }[lead.type] || lead.type;
+
+  const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; color: #1c1c22; margin: 0; padding: 20px; background: #f5f5f7; }
+    .container { max-width: 600px; margin: 0 auto; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+    .header { background: linear-gradient(135deg, #a78bfa 0%, #22d3ee 100%); color: white; padding: 24px; text-align: center; }
+    .header h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    .header p { margin: 8px 0 0; opacity: 0.9; font-size: 14px; }
+    .content { padding: 24px; }
+    .field { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid #e5e7eb; }
+    .field:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+    .label { font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; font-weight: 600; }
+    .value { font-size: 16px; color: #1c1c22; font-weight: 500; }
+    .value.message { background: #f9fafb; padding: 12px; border-radius: 8px; margin-top: 4px; font-weight: 400; line-height: 1.5; }
+    .footer { padding: 16px 24px; background: #f9fafb; text-align: center; font-size: 12px; color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>◈ Ai Tech Core</h1>
+      <p>Новая заявка с сайта</p>
+    </div>
+    <div class="content">
+      <div class="field">
+        <div class="label">Имя</div>
+        <div class="value">${escapeHtml(lead.name)}</div>
+      </div>
+      <div class="field">
+        <div class="label">Контакт</div>
+        <div class="value">${escapeHtml(lead.contact)}</div>
+      </div>
+      <div class="field">
+        <div class="label">Тип заявки</div>
+        <div class="value">${typeLabel}</div>
+      </div>
+      <div class="field">
+        <div class="label">Сообщение</div>
+        <div class="value message">${escapeHtml(lead.message) || "— не указано —"}</div>
+      </div>
+      <div class="field">
+        <div class="label">Время</div>
+        <div class="value">${new Date(lead.timestamp).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} MSK</div>
+      </div>
+    </div>
+    <div class="footer">
+      Это письмо отправлено автоматически с сайта aitechcore.ru
+    </div>
+  </div>
+</body>
+</html>
+  `;
+
+  const text = [
+    `🔔 Новая заявка — Ai Tech Core`,
+    ``,
+    `Имя: ${lead.name}`,
+    `Контакт: ${lead.contact}`,
+    `Тип: ${typeLabel}`,
+    `Сообщение: ${lead.message || "—"}`,
+    `Время: ${new Date(lead.timestamp).toLocaleString("ru-RU")}`,
+  ].join("\n");
 
   try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
+    const info = await transporter.sendMail({
+      from: `"Ai Tech Core" <${CONFIG.smtp.user}>`,
+      to: CONFIG.adminEmail,
+      subject: `🔔 Новая заявка: ${lead.name} (${typeLabel})`,
+      text,
+      html,
+    });
 
-    const axiosConfig = { timeout: 30000 };
-
-    // Проверяем прокси
-    if (process.env.HTTPS_PROXY) {
-      const proxyUrl = process.env.HTTPS_PROXY.trim();
-
-      if (process.env.HTTPS_PROXY) {
-        const proxyUrl = process.env.HTTPS_PROXY.trim();
-        if (
-          proxyUrl.startsWith("http://") ||
-          proxyUrl.startsWith("socks5://")
-        ) {
-          try {
-            const agent = new HttpsProxyAgent(proxyUrl);
-            axiosConfig.httpsAgent = agent;
-            axiosConfig.proxy = false;
-            console.log(`🌐 Using proxy: ${proxyUrl}`);
-          } catch (err) {
-            console.error(`❌ Proxy agent error: ${err.message}`);
-          }
-        }
-      }
-    }
-
-    const res = await axios.post(
-      url,
-      {
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-      },
-      axiosConfig,
-    );
-
-    return { success: res.status === 200 };
+    console.log(`✅ Email sent: ${info.messageId}`);
+    return { success: true, messageId: info.messageId };
   } catch (err) {
-    console.error("❌ Telegram error:", err.code || err.message);
-    return { success: false, error: err.message }; // ← ВАЖНО: возвращаем объект!
+    console.error("❌ Email error:", err.message);
+    if (err.code === "EAUTH") {
+      console.error("💡 Проверь пароль приложения в Яндекс ID");
+    }
+    return { success: false, error: err.message };
   }
 }
 
 /**
- * DeepSeek API — доступен из РФ, дешёвый ($0.14 / 1M токенов)
- */
-async function callDeepSeek(messages) {
-  const { apiKey, baseUrl, model } = CONFIG.deepseek;
-  if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
-
-  const res = await axios.post(
-    `${baseUrl}/chat/completions`,
-    { model, messages, temperature: 0.7, max_tokens: 800 },
-    {
-      timeout: 30000,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-    },
-  );
-  return res.data.choices[0].message.content;
-}
-
-/**
- * GigaChat (Сбер) — полностью в РФ
- * Требует OAuth-токен, получаем по credentials
- */
-async function callGigaChat(messages) {
-  const { credentials, oauthUrl, chatUrl } = CONFIG.gigachat;
-  if (!credentials) throw new Error("GIGACHAT_CREDENTIALS is not configured");
-
-  // 1. Получаем access token
-  const authRes = await axios.post(
-    oauthUrl,
-    new URLSearchParams({ scope: "GIGACHAT_API_PERS" }).toString(),
-    {
-      timeout: 15000,
-      headers: {
-        Authorization: `Basic ${credentials}`,
-        RqUID: "ai-tech-core-web",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-      },
-      httpsAgent: new (await import("https")).Agent({
-        rejectUnauthorized: false,
-      }),
-    },
-  );
-  const accessToken = authRes.data.access_token;
-
-  // 2. Делаем запрос к чату
-  const chatRes = await axios.post(
-    chatUrl,
-    { model: "GigaChat", messages, temperature: 0.7 },
-    {
-      timeout: 30000,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      httpsAgent: new (await import("https")).Agent({
-        rejectUnauthorized: false,
-      }),
-    },
-  );
-  return chatRes.data.choices[0].message.content;
-}
-
-/**
- * Валидация — простая проверка обязательных полей
+ * Валидация
  */
 function validateLead(body) {
   const errors = [];
@@ -253,7 +284,7 @@ function validateChat(body) {
   ) {
     errors.push("message is required");
   }
-  if (body.message && body.message.length > 1000) {
+  if (body.message.length > 1000) {
     errors.push("message is too long (max 1000 chars)");
   }
   return errors;
@@ -262,8 +293,7 @@ function validateChat(body) {
 // ===== Роуты =====
 
 /**
- * POST /api/lead
- * Приём заявки и отправка в Telegram
+ * POST /api/lead — приём заявки
  */
 app.post("/api/lead", async (req, res) => {
   try {
@@ -275,22 +305,6 @@ app.post("/api/lead", async (req, res) => {
     }
 
     const { name, contact, type, message = "", lang = "ru" } = req.body;
-    const typeLabel =
-      {
-        business: "🤖 AI-агент для бизнеса",
-        trading: "📈 Торговый бот",
-      }[type] || type;
-
-    const text = [
-      `🔔 <b>Новая заявка (Ai Tech Core)</b>`,
-      ``,
-      `👤 <b>Имя:</b> ${escapeHtml(name)}`,
-      `📞 <b>Контакт:</b> ${escapeHtml(contact)}`,
-      `🎯 <b>Тип:</b> ${typeLabel}`,
-      `💬 <b>Сообщение:</b> ${escapeHtml(message) || "—"}`,
-      `🌐 <b>Язык:</b> ${lang.toUpperCase()}`,
-      `🕐 <b>Время:</b> ${new Date().toLocaleString("ru-RU")}`,
-    ].join("\n");
 
     const leadData = {
       name,
@@ -301,26 +315,57 @@ app.post("/api/lead", async (req, res) => {
       timestamp: new Date().toISOString(),
     };
 
-    const telegramResult = await sendToTelegram(text, leadData);
+    // ✅ ВСЕГДА сохраняем локально
+    saveLeadLocally(leadData);
 
-    // ВСЕГДА возвращаем 200 OK
+    // ✅ Отправляем на почту
+    const emailResult = await sendLeadEmail(leadData);
+
     res.json({
       status: "ok",
-      telegram: telegramResult.success,
-      telegramStub: telegramResult.stub || false,
+      email: emailResult.success,
+      emailStub: emailResult.stub || false,
       savedLocally: true,
-      message: telegramResult.success
-        ? "Заявка отправлена в Telegram"
-        : "Заявка сохранена локально (Telegram временно недоступен)",
+      message: emailResult.success
+        ? "Заявка отправлена"
+        : "Заявка сохранена (почта временно недоступна)",
     });
   } catch (err) {
     console.error("❌ /api/lead error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
 /**
- * POST /api/chat
- * Проксирование чата к AI-провайдеру
+ * GET /api/leads — просмотр заявок
+ */
+app.get("/api/leads", (req, res) => {
+  try {
+    const files = readdirSync(LEADS_DIR)
+      .filter((f) => f.endsWith(".json"))
+      .sort()
+      .reverse();
+
+    const leads = [];
+    for (const file of files) {
+      const content = readFileSync(join(LEADS_DIR, file), "utf-8");
+      const lines = content.trim().split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          leads.push(JSON.parse(line));
+        } catch (e) {}
+      }
+    }
+
+    leads.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+    res.json({ total: leads.length, leads: leads.slice(0, 100) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/chat — AI чат (заглушка)
  */
 app.post("/api/chat", async (req, res) => {
   try {
@@ -330,61 +375,14 @@ app.post("/api/chat", async (req, res) => {
         .status(400)
         .json({ error: "Validation failed", details: errors });
     }
-
-    const {
-      message,
-      lang = "ru",
-      provider = "deepseek",
-      history = [],
-    } = req.body;
-
-    // Системный промпт в зависимости от языка
-    const systemPrompt =
-      {
-        ru: `Ты — AI-ассистент компании Ai Tech Core. Мы разрабатываем AI-агентов для бизнеса и торговые боты для Bybit/Binance. Отвечай кратко, по делу, на русском. Если спрашивают цены — говори "от $2000 за чат-бота, от $5000 за торгового бота". В конце всегда предлагай оставить заявку.`,
-        en: `You are the AI assistant of Ai Tech Core. We develop AI agents for business and trading bots for Bybit/Binance. Answer briefly and to the point, in English. If asked about prices — say "from $2000 for a chatbot, from $5000 for a trading bot". Always suggest leaving a request at the end.`,
-      }[lang] || "You are a helpful assistant.";
-
-    const messages = [
-      { role: "system", content: systemPrompt },
-      // Последние 6 сообщений истории
-      ...history.slice(-6).map((m) => ({
-        role: m.role === "bot" ? "assistant" : m.role,
-        content: m.text,
-      })),
-      { role: "user", content: message },
-    ];
-
-    let reply;
-    let usedProvider = provider;
-
-    try {
-      if (provider === "deepseek" && CONFIG.deepseek.apiKey) {
-        reply = await callDeepSeek(messages);
-      } else if (provider === "gigachat" && CONFIG.gigachat.credentials) {
-        reply = await callGigaChat(messages);
-      } else {
-        throw new Error("Provider unavailable or not configured");
-      }
-    } catch (err) {
-      console.warn(
-        "⚠️ AI provider failed, returning stub response:",
-        err.message,
-      );
-      // Fallback — фронт использует mockResponse из chat-widget.js
-      throw err;
-    }
-
-    res.json({ reply, provider: usedProvider });
+    res.status(503).json({ error: "AI provider not configured" });
   } catch (err) {
-    console.error("❌ /api/chat error:", err.message);
-    res.status(503).json({ error: "AI provider error", details: err.message });
+    res.status(500).json({ error: err.message });
   }
 });
 
 /**
  * GET /api/health
- * Проверка статуса сервера и подключений
  */
 app.get("/api/health", (req, res) => {
   res.json({
@@ -392,48 +390,36 @@ app.get("/api/health", (req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     integrations: {
-      telegram: Boolean(CONFIG.telegram.token),
+      email: Boolean(CONFIG.smtp.user && CONFIG.smtp.pass),
       deepseek: Boolean(CONFIG.deepseek.apiKey),
       gigachat: Boolean(CONFIG.gigachat.credentials),
     },
   });
 });
 
-// 404 handler
+// 404
 app.use((req, res) => {
   res.status(404).json({ error: "Not found" });
 });
 
-// Глобальный обработчик ошибок
 app.use((err, req, res, next) => {
   console.error("💥 Unhandled error:", err);
   res.status(500).json({ error: "Internal server error" });
 });
-
-// ===== Вспомогательные функции =====
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 // ===== Запуск =====
 app.listen(PORT, () => {
   console.log(`\n🚀 Ai Tech Core API is running on http://localhost:${PORT}`);
   console.log(`\n📋 Endpoints:`);
   console.log(`   POST /api/lead   — submit lead form`);
+  console.log(`   GET  /api/leads  — view all leads`);
   console.log(`   POST /api/chat   — AI chat proxy`);
   console.log(`   GET  /api/health — health check`);
-  console.log(`\n🔌 Integrations:`);
-  console.log(`   Telegram: ${CONFIG.telegram.token ? "✅" : "⚠️  stub mode"}`);
+  console.log(`\n📧 Email notifications:`);
+  console.log(`   SMTP: ${CONFIG.smtp.host}:${CONFIG.smtp.port}`);
+  console.log(`   User: ${CONFIG.smtp.user || "⚠️  not configured"}`);
+  console.log(`   To: ${CONFIG.adminEmail}`);
   console.log(
-    `   DeepSeek: ${CONFIG.deepseek.apiKey ? "✅" : "⚠️  not configured"}`,
-  );
-  console.log(
-    `   GigaChat: ${CONFIG.gigachat.credentials ? "✅" : "⚠️  not configured"}\n`,
+    `   Status: ${CONFIG.smtp.user && CONFIG.smtp.pass ? "✅" : "⚠️  stub mode"}\n`,
   );
 });
